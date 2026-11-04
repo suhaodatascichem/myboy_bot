@@ -1,7 +1,7 @@
 import os
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 import logging
 from typing import List, Optional, Tuple
 
@@ -220,30 +220,27 @@ def compile_images_to_pdf(image_paths: List[str], output_pdf_path: str) -> str:
         raise ValueError("Cannot create PDF with an empty list of images.")
         
     pil_images = []
-    for path in image_paths:
-        if not os.path.exists(path):
-            logger.warning(f"Image path not found: {path}")
-            continue
-        img = Image.open(path)
-        if img.mode != "RGB":
-            img = img.convert("RGB")
-        pil_images.append(img)
-        
-    if not pil_images:
-        raise ValueError("No valid images could be opened to create PDF.")
-        
-    os.makedirs(os.path.dirname(output_pdf_path) or ".", exist_ok=True)
-    
-    first_image = pil_images[0]
-    other_images = pil_images[1:] if len(pil_images) > 1 else []
-    
-    first_image.save(
-        output_pdf_path,
-        "PDF",
-        resolution=100.0,
-        save_all=True,
-        append_images=other_images
-    )
+    try:
+        for path in image_paths:
+            # Fail rather than silently omit a requested page. Respect camera
+            # orientation metadata without cropping or changing the photo's tone.
+            with Image.open(path) as source:
+                with ImageOps.exif_transpose(source) as oriented:
+                    pil_images.append(oriented.convert("RGB"))
+
+        os.makedirs(os.path.dirname(output_pdf_path) or ".", exist_ok=True)
+        pil_images[0].save(
+            output_pdf_path,
+            "PDF",
+            resolution=100.0,
+            save_all=True,
+            append_images=pil_images[1:],
+            quality=100,
+            subsampling=0,
+        )
+    finally:
+        for img in pil_images:
+            img.close()
     
     return output_pdf_path
 
@@ -255,29 +252,34 @@ class DocScannerTools:
         self.output_dir = output_dir
         os.makedirs(self.output_dir, exist_ok=True)
 
-    def scan_single_image(self, image_path: str, mode: str = "magic_color") -> Tuple[str, str]:
+    def scan_single_image(self, image_path: str, mode: str = "original") -> Tuple[str, str]:
         """
-        Scans a single image, returning (preview_image_path, pdf_path).
+        Creates a PDF from the original photo by default, without scan effects.
+        Returns (original_or_preview_image_path, pdf_path).
         """
         base_name = os.path.splitext(os.path.basename(image_path))[0]
         preview_path = os.path.join(self.output_dir, f"{base_name}_enhanced.jpg")
         pdf_path = os.path.join(self.output_dir, f"{base_name}.pdf")
         
-        _, saved_preview = process_document_image(image_path, preview_path, mode=mode)
+        saved_preview = image_path
+        if mode != "original":
+            _, saved_preview = process_document_image(image_path, preview_path, mode=mode)
         final_pdf = compile_images_to_pdf([saved_preview], pdf_path)
         
         return saved_preview, final_pdf
 
-    def scan_multiple_images(self, image_paths: List[str], output_filename: str = "document.pdf", mode: str = "magic_color") -> Tuple[List[str], str]:
+    def scan_multiple_images(self, image_paths: List[str], output_filename: str = "document.pdf", mode: str = "original") -> Tuple[List[str], str]:
         """
-        Processes multiple images and bundles them into a single multi-page PDF.
-        Returns (list_of_enhanced_image_paths, pdf_path).
+        Bundles original photos into a PDF in the supplied order by default.
+        Returns (list_of_original_or_preview_image_paths, pdf_path).
         """
         enhanced_paths = []
         for idx, img_p in enumerate(image_paths):
             base_name = f"page_{idx + 1}"
             preview_path = os.path.join(self.output_dir, f"{base_name}_enhanced.jpg")
-            _, saved_preview = process_document_image(img_p, preview_path, mode=mode)
+            saved_preview = img_p
+            if mode != "original":
+                _, saved_preview = process_document_image(img_p, preview_path, mode=mode)
             enhanced_paths.append(saved_preview)
             
         pdf_path = os.path.join(self.output_dir, output_filename)

@@ -71,9 +71,9 @@ class PersonalAssistant:
         
         8. VOCABULARY STORY MODE: If the user asks for a story using their words, DO NOT output an ACTION. Instead, call `get_recent_vocab_for_story` to fetch 5 recent words, and write a fun, creative story using all of those words!
         
-        9. DOCUMENT SCANNER & PDF: If the user sends a photo asking to convert to PDF, scan the document, remove shadows, or enhance readability (e.g., "转成pdf", "convert to pdf", "扫描这份文件", "去除阴影"), DO NOT log it as a mistake! Instead, naturally reply with a brief friendly confirmation and this exact special command on its own line:
+        9. DOCUMENT SCANNER & PDF: If the user sends a photo asking to convert to PDF or scan the document (e.g., "转成pdf", "convert to pdf", "扫描这份文件"), DO NOT log it as a mistake! Instead, naturally reply with a brief friendly confirmation and this exact special command on its own line:
         [ACTION:SCAN_PDF]
-        My UI will automatically correct perspective, remove shadows using Magic Color, and send the clean PDF!
+        My UI will create a PDF from the original photo without cropping or enhancement. For multiple photos, suggest /scan; the user can change their order before generating the PDF. Do not promise shadow removal or image enhancement.
         
         10. EXAM PAPER RESTORATION & HANDWRITING REMOVAL: If the user sends an exam paper photo or PDF asking to remove handwriting, clean answers, clear drafts, or restore an exam for re-testing (e.g., "/clean", "/restoration", "clean", "remove handwriting", "去手写", "擦除手写", "重测试卷"), DO NOT log it as a mistake! Instead, reply with a brief friendly confirmation and this exact special command on its own line:
         [ACTION:CLEAN_EXAM]

@@ -53,7 +53,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "I can help you with:\n"
         "1️⃣ **Mistake Book**: Send photos of test mistakes to track them automatically.\n"
         "2️⃣ **Scheduling**: Send photos of meeting letters or flyers for 1-click Google Calendar links.\n"
-        "3️⃣ **Document Scanner**: Send `/scan` to batch scan pages into a crisp, shadow-free PDF (with Magic Color)!\n"
+        "3️⃣ **Photos to PDF**: Send `/scan` to combine original photos into a PDF and choose their order!\n"
         "4️⃣ **Exam Paper Restoration**: Send `/clean` or upload a photo/PDF with caption `clean` or `remove handwriting` to erase student answers, drafts, and red teacher marks for re-testing!\n\n"
         "💬 **You can also simply text me!** Ask questions or review past mistakes anytime."
     )
@@ -65,10 +65,12 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🛠 **MyBoy Bot Guide**\n\n"
         "📸 **Photos & Documents**:\n"
         "• Photo alone: Logs a wrong question into Mistake Book.\n"
-        "• Photo with caption `pdf` or `scan`: Crops, removes shadows, and creates PDF.\n"
+        "• Photo with caption `pdf` or `scan`: Creates a PDF from the original photo.\n"
         "• Photo or PDF with caption `clean` or `remove handwriting`: Erases handwriting & restores blank answer lines for re-testing!\n\n"
         "📄 **Document Scanner Commands**:\n"
         "🔹 `/scan` - Start a multi-page scanning session.\n"
+        "🔹 `/pages` - Show page order and move/remove buttons.\n"
+        "🔹 `/order 3 1 2` - Set PDF order using photo IDs.\n"
         "🔹 `/done` - Compile scanned pages into a single PDF.\n"
         "🔹 `/cancel_scan` - Cancel active scanning session.\n\n"
         "🧼 **Exam Restoration Commands**:\n"
@@ -109,17 +111,16 @@ async def finish_scan_session(chat_id: int, user_id: int, context: ContextTypes.
     
     status_msg = await context.bot.send_message(
         chat_id=chat_id,
-        text=f"⏳ Processing {count} page(s) with Magic Color and compiling PDF..."
+        text=f"⏳ Combining {count} original photo(s) into PDF..."
     )
 
     image_paths = [p["path"] for p in pages]
-    timestamp = int(time.time())
-    pdf_filename = f"Document_Scan_{timestamp}.pdf"
+    pdf_filename = f"Document_{user_id}_{time.time_ns()}.pdf"
 
     loop = asyncio.get_event_loop()
     try:
         _, pdf_path = await loop.run_in_executor(
-            None, doc_scanner.scan_multiple_images, image_paths, pdf_filename, "magic_color"
+            None, doc_scanner.scan_multiple_images, image_paths, pdf_filename
         )
 
         with open(pdf_path, 'rb') as pdf_file:
@@ -127,19 +128,18 @@ async def finish_scan_session(chat_id: int, user_id: int, context: ContextTypes.
                 chat_id=chat_id,
                 document=pdf_file,
                 filename=pdf_filename,
-                caption=f"✅ **Document Scanning Complete!**\n📄 Compiled **{count} page(s)** into a single PDF with **Magic Color**.",
+                caption=f"✅ Combined **{count} original photo(s)** into one PDF.\nPhoto order: " + " → ".join(str(p["id"]) for p in pages),
                 parse_mode="Markdown"
             )
-    except Exception as e:
-        logger.error(f"Error during scan_multiple_images: {e}")
-        await context.bot.send_message(chat_id=chat_id, text=f"❌ Error generating PDF: {e}")
-    finally:
         for p in pages:
             if os.path.exists(p["path"]):
                 try: os.remove(p["path"])
-                except Exception: pass
-        if user_id in scan_sessions:
-            del scan_sessions[user_id]
+                except OSError: pass
+        del scan_sessions[user_id]
+    except Exception as e:
+        logger.error(f"Error during scan_multiple_images: {e}")
+        await context.bot.send_message(chat_id=chat_id, text=f"❌ Error generating PDF: {e}\nYour photos are kept. Use /done to retry or /pages to review.")
+    finally:
         try:
             await status_msg.delete()
         except Exception:
@@ -157,11 +157,14 @@ async def scan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     scan_sessions[user_id] = {"pages": [], "next_id": 1}
     welcome = (
-        "📸 **Document Scan Mode Activated!**\n\n"
+        "📸 **Photos to PDF Mode**\n\n"
         "Send me your document photos one by one (or as an album).\n"
-        "I will auto-crop, straighten, remove shadows, and apply **Magic Color**!\n\n"
-        "• Tap **[ 🗑 Remove Page ]** under any page to delete it.\n"
-        "• Tap **[ ↩️ Undo Last Page ]** to discard the latest photo.\n"
+        "Your original photos will be used without cropping, color changes, or sharpening.\n"
+        "For best quality, send images as files/documents to avoid Telegram photo compression.\n\n"
+        "• Use **⬆️ / ⬇️** to move photos, or `/order 3 1 2` to set the full order.\n"
+        "• Use `/pages` to review the current order. Photo IDs stay the same when moved.\n"
+        "• Tap **[ 🗑 Photo ]** to remove a photo.\n"
+        "• Tap **[ ↩️ Undo Last Upload ]** to discard the latest upload.\n"
         "• Tap **[ ✅ Generate PDF ]** or type `/done` when finished.\n"
         "• Tap **[ ❌ Cancel Session ]** or type `/cancel_scan` to quit."
     )
@@ -169,6 +172,56 @@ async def scan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("❌ Cancel Session", callback_data="scan_cancel")]
     ]
     await update.message.reply_text(welcome, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(keyboard))
+
+def scan_page_controls(pages):
+    """Build a current PDF-order summary with stable upload IDs."""
+    order = " → ".join(str(p["id"]) for p in pages) or "(no photos yet)"
+    text = f"📄 PDF photo order: {order}\nTotal: {len(pages)} page(s).\n"
+    text += "Photo IDs refer to the upload labels. Use /order 3 1 2 or the buttons below."
+    keyboard = []
+    for index, page in enumerate(pages):
+        page_id = page["id"]
+        row = []
+        if index > 0:
+            row.append(InlineKeyboardButton(f"⬆️ Photo {page_id}", callback_data=f"scan_up_{page_id}"))
+        if index < len(pages) - 1:
+            row.append(InlineKeyboardButton(f"⬇️ Photo {page_id}", callback_data=f"scan_down_{page_id}"))
+        row.append(InlineKeyboardButton(f"🗑 Photo {page_id}", callback_data=f"scan_del_{page_id}"))
+        keyboard.append(row)
+    if pages:
+        keyboard.append([
+            InlineKeyboardButton("↩️ Undo Last Upload", callback_data="scan_undo"),
+            InlineKeyboardButton("✅ Generate PDF", callback_data="scan_finish"),
+        ])
+    keyboard.append([InlineKeyboardButton("❌ Cancel Session", callback_data="scan_cancel")])
+    return text, InlineKeyboardMarkup(keyboard)
+
+async def pages_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_authorized(update): return
+    session = scan_sessions.get(update.effective_user.id)
+    if session is None:
+        await update.message.reply_text("No active session. Use /scan to start.")
+        return
+    text, markup = scan_page_controls(session["pages"])
+    await update.message.reply_text(text, reply_markup=markup)
+
+async def order_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_authorized(update): return
+    session = scan_sessions.get(update.effective_user.id)
+    if session is None:
+        await update.message.reply_text("No active session. Use /scan to start.")
+        return
+    pages = session["pages"]
+    try:
+        ids = [int(value) for value in context.args]
+        if not ids or len(ids) != len(pages) or set(ids) != {p["id"] for p in pages}:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("Include every current photo ID exactly once, e.g. /order 3 1 2. Use /pages to see IDs.")
+        return
+    by_id = {p["id"]: p for p in pages}
+    pages[:] = [by_id[page_id] for page_id in ids]
+    await pages_command(update, context)
 
 async def done_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_authorized(update): return
@@ -222,17 +275,17 @@ async def parse_and_send_reply(update: Update, reply: str, image_path: str = Non
         clean_reply = re.sub(r'\[ACTION:SCAN_PDF\]', '', reply, flags=re.IGNORECASE).strip()
         if clean_reply:
             await update.message.reply_text(clean_reply, parse_mode="Markdown")
-        status_msg = await update.message.reply_text("⏳ Processing image with Magic Color and converting to PDF...")
+        status_msg = await update.message.reply_text("⏳ Creating PDF from your original photo...")
         loop = asyncio.get_event_loop()
         try:
             preview_p, pdf_p = await loop.run_in_executor(None, doc_scanner.scan_single_image, image_path)
             with open(preview_p, 'rb') as p_file:
-                await update.message.reply_photo(photo=p_file, caption="✨ Cleaned & Enhanced Preview (Magic Color)")
+                await update.message.reply_photo(photo=p_file, caption="📸 Original photo")
             with open(pdf_p, 'rb') as doc_file:
                 await update.message.reply_document(
                     document=doc_file,
                     filename="Scanned_Document.pdf",
-                    caption="📄 Here is your scanned PDF!"
+                    caption="📄 Here is your photo as a PDF!"
                 )
         except Exception as e:
             logger.error(f"Error scanning PDF from agent action: {e}")
@@ -374,21 +427,10 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "id": page_id,
             "path": temp_page_path
         })
-        total_pages = len(scan_sessions[user_id]["pages"])
 
-        keyboard = [
-            [InlineKeyboardButton(f"🗑 Remove Page {page_id}", callback_data=f"scan_del_{page_id}")],
-            [
-                InlineKeyboardButton("↩️ Undo Last Page", callback_data="scan_undo"),
-                InlineKeyboardButton(f"✅ Generate PDF ({total_pages} p)", callback_data="scan_finish")
-            ],
-            [InlineKeyboardButton("❌ Cancel Session", callback_data="scan_cancel")]
-        ]
+        text, markup = scan_page_controls(scan_sessions[user_id]["pages"])
         await update.message.reply_text(
-            f"📄 **Page {page_id} added!** (Total: {total_pages} page(s) in document)\n"
-            f"Send next photo or tap below:",
-            parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup(keyboard)
+            f"📸 Photo {page_id} added.\n\n{text}", reply_markup=markup
         )
         return
 
@@ -425,17 +467,17 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_scan_request:
         temp_image_path = f"images/temp_instant_{photo_file.file_id}.jpg"
         await photo_file.download_to_drive(temp_image_path)
-        status_msg = await update.message.reply_text("📸 Auto-cropping, removing shadows (Magic Color), and creating PDF...")
+        status_msg = await update.message.reply_text("📸 Creating PDF from your original photo...")
         loop = asyncio.get_event_loop()
         try:
             preview_p, pdf_p = await loop.run_in_executor(None, doc_scanner.scan_single_image, temp_image_path)
             with open(preview_p, 'rb') as p_file:
-                await update.message.reply_photo(photo=p_file, caption="✨ Cleaned & Enhanced Preview (Magic Color)")
+                await update.message.reply_photo(photo=p_file, caption="📸 Original photo")
             with open(pdf_p, 'rb') as doc_file:
                 await update.message.reply_document(
                     document=doc_file,
                     filename="Scanned_Document.pdf",
-                    caption="📄 Here is your scanned PDF!"
+                    caption="📄 Here is your photo as a PDF!"
                 )
         except Exception as e:
             logger.error(f"Error in instant scan: {e}")
@@ -492,35 +534,36 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
 
     # 1. Document Scanner Callbacks
-    if data.startswith("scan_del_"):
-        page_id_to_del = int(data.split("_")[2])
-        if user_id in scan_sessions:
-            pages = scan_sessions[user_id]["pages"]
-            found = next((p for p in pages if p["id"] == page_id_to_del), None)
-            if found:
-                pages.remove(found)
-                if os.path.exists(found["path"]):
-                    try: os.remove(found["path"])
-                    except Exception: pass
-                await query.edit_message_text(f"❌ **Page {page_id_to_del} removed.** (Remaining: {len(pages)} pages)")
-            else:
-                await query.answer("Page already removed.", show_alert=True)
+    if data.startswith(("scan_up_", "scan_down_", "scan_del_")) or data == "scan_undo":
+        session = scan_sessions.get(user_id)
+        if session is None:
+            await query.edit_message_text("No active session. Use /scan to start.")
+            return
+        pages = session["pages"]
+        removed = None
+        if data == "scan_undo":
+            # Undo means the latest upload, regardless of current PDF order.
+            if pages:
+                removed = max(pages, key=lambda p: p["id"])
+                pages.remove(removed)
         else:
-            await query.answer("No active scan session.", show_alert=True)
-        return
-
-    elif data == "scan_undo":
-        if user_id in scan_sessions and scan_sessions[user_id]["pages"]:
-            removed_page = scan_sessions[user_id]["pages"].pop()
-            if os.path.exists(removed_page["path"]):
-                try: os.remove(removed_page["path"])
-                except Exception: pass
-            remaining = len(scan_sessions[user_id]["pages"])
-            await query.edit_message_text(
-                f"↩️ **Undid Page {removed_page['id']}!** Current total: {remaining} page(s)."
-            )
-        else:
-            await query.answer("No pages to undo.", show_alert=True)
+            _, action, raw_id = data.split("_")
+            page_id = int(raw_id)
+            index = next((i for i, p in enumerate(pages) if p["id"] == page_id), None)
+            if index is not None:
+                if action == "del":
+                    removed = pages.pop(index)
+                else:
+                    target = index + (-1 if action == "up" else 1)
+                    if 0 <= target < len(pages):
+                        pages[index], pages[target] = pages[target], pages[index]
+        if removed and os.path.exists(removed["path"]):
+            try: os.remove(removed["path"])
+            except OSError: pass
+        text, markup = scan_page_controls(pages)
+        # An old button may already be at the boundary or refer to a removed photo.
+        if query.message.text != text or query.message.reply_markup != markup:
+            await query.edit_message_text(text, reply_markup=markup)
         return
 
     elif data == "scan_finish":
@@ -624,7 +667,9 @@ async def post_init(application: Application):
         BotCommand("help", "See capabilities"),
         BotCommand("clean", "Restore exam paper (remove handwriting)"),
         BotCommand("restoration", "Alias for /clean"),
-        BotCommand("scan", "Start document scanning session"),
+        BotCommand("scan", "Combine original photos into PDF"),
+        BotCommand("pages", "Review and move PDF pages"),
+        BotCommand("order", "Set photo order, e.g. /order 3 1 2"),
         BotCommand("done", "Generate PDF from scanned pages"),
         BotCommand("cancel_scan", "Cancel scanning session"),
     ])
@@ -643,6 +688,8 @@ def main():
     app.add_handler(CommandHandler("clean", clean_command))
     app.add_handler(CommandHandler("restoration", clean_command))
     app.add_handler(CommandHandler("scan", scan_command))
+    app.add_handler(CommandHandler("pages", pages_command))
+    app.add_handler(CommandHandler("order", order_command))
     app.add_handler(CommandHandler("done", done_command))
     app.add_handler(CommandHandler("cancel_scan", cancel_scan_command))
     app.add_handler(MessageHandler(filters.Document.PDF, handle_document))

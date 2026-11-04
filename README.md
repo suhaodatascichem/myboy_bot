@@ -12,10 +12,13 @@ An Agentic Personal Assistant designed to help parents track and gamify their pr
 - **Interactive Flashcards:** Ask the bot to test you on your vocabulary (e.g., "Quiz me on Business words"). It will present a word with a "Show Meaning" button. Click it to reveal the answer and mark it as mastered or keep it for later.
 - **Vocabulary Story Mode:** Ask the bot to "Write a story using my recent words" and it will generate a fun, creative story seamlessly integrating your recently learned vocabulary!
 - **Calendar Automation:** Send a photo of a school flyer or PTA meeting document to instantly generate a 1-click Google Calendar `add-to-calendar` URL!
-- **Document Scanner & Photo-to-PDF (Magic Color):**
-  - **Auto-Crop & Straighten:** Detects document boundaries and applies 4-point perspective warp to create flat, 90-degree rectangular pages.
-  - **Shadow Removal & Magic Color:** Employs computer vision morphological background estimation to eliminate dark phone/hand shadows and uneven lighting, leaving paper pure white while preserving vivid pencil and colored pen ink (CamScanner style).
-  - **Instant Single Scan:** Simply send a photo with caption `pdf` or `scan` to immediately get back an enhanced preview and `.pdf` file.
+- **Original Photos to PDF:**
+  - **Preserve appearance:** Combines the full original photos without auto-cropping, perspective correction, shadow removal, contrast changes, or sharpening. Camera orientation metadata is respected.
+  - **Single photo:** Send a photo with caption `pdf` or `scan` to get a PDF.
+  - **Multiple photos:** Start `/scan`, then send photos or image files. Upload as files/documents to avoid Telegram photo compression.
+  - **Choose page order:** Use `/pages` for the current order and move/remove buttons, or `/order 3 1 2` to arrange all current photo IDs. IDs stay attached to their uploads. Undo removes the most recently uploaded photo, even after reordering.
+  - **Export:** Tap Generate PDF or send `/done`. Use `/cancel_scan` to discard the session. Photos remain available for retry if export fails.
+
 - **Exam Paper Restoration & Handwriting Removal:**
   - **Re-test Your Kids:** Erase student answers, scratchwork, and teacher grading marks from old exam papers and worksheets, leaving only printed questions, math formulas, and diagrams intact so you can reprint them like brand-new tests!
   - **Layout & Semantic Driven:** Uses lightweight layout analysis and Gemini 2.5 Flash spatial vision to identify math working areas and ruled answer lines (`______`) without heavy, memory-hogging neural models.
